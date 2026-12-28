@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Base</title>
+<style>
+body{margin:0;overflow:hidden;background:#000;font-family:sans-serif;color:#ddd}
+#ui{position:fixed;left:12px;top:12px}
+button{font-size:20px;padding:12px 22px}
+</style>
+</head>
+<body>
+<div id="ui"><button id="vr">Enter VR</button><p>VR only: open this page in your headset</p></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+// the base: a big central hall with three rooms on each side. The outer ring is all wall.
+const MAP = Array.from({length:21},(_,j)=>Array.from({length:25},(_,i)=>{
+  if(i===0||j===0||i===24||j===20) return '#';
+  if((i===7||i===17) && ![3,4,5,9,10,11,15,16,17].includes(j)) return '#';
+  if((j===7||j===13) && (i<7||i>17) && ![3,4,20,21].includes(i)) return '#';
+  if((i===10||i===14) && (j===5||j===15)) return '#';
+  if([[2,2],[5,5],[20,3],[22,10],[3,17],[15,3],[9,12],[21,16]].some(([x,y])=>x===i&&y===j)) return 'C';
+  if([[3,2],[5,10],[2,11],[19,5],[20,10],[5,16],[10,8],[14,18],[19,18],[15,12]].some(([x,y])=>x===i&&y===j)) return 'c';
+  return '.';
+}).join(''));
+const S = 2.5, H = 5, W = MAP[0].length*S, D = MAP.length*S;
+const SPAWN = new THREE.Vector3(12*S, 0, 16*S);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdfe6ee);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .05, 120);
+camera.position.y = 1.5;
+const rig = new THREE.Group();
+rig.add(camera); scene.add(rig);
+rig.position.copy(SPAWN);
+
+function tex(base, seams, rx, ry){
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = base; g.fillRect(0,0,256,256);
+  for(let i=0;i<5000;i++){
+    g.fillStyle = `rgba(${Math.random()<.5?'0,0,0':'255,255,255'},${Math.random()*.09})`;
+    const s = Math.random()*4+1; g.fillRect(Math.random()*256, Math.random()*256, s, s);
+  }
+  for(let i=0;i<8;i++){
+    g.fillStyle = 'rgba(60,50,40,.07)';
+    g.fillRect(Math.random()*256, 0, Math.random()*10+2, Math.random()*180);
+  }
+  g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = seams; g.strokeRect(0,0,256,256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  return new THREE.MeshStandardMaterial({map:t, bumpMap:t, bumpScale:1.5, roughness:.82, metalness:.05});
+}
+const wallMat = tex('#c9ccd0', 4, 1, 2), floorMat = tex('#9a9ea3', 6, W/2, D/2),
+      ceilMat = tex('#e4e6e8', 8, W/2, D/2), crateMat = tex('#c49a62', 22, 1, 1);
+
+const boxes = [];
+function solid(x,y,z,w,h,d,mat){
+  boxes.push(new THREE.Box3(new THREE.Vector3(x-w/2,y-h/2,z-d/2), new THREE.Vector3(x+w/2,y+h/2,z+d/2)));
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+  m.position.set(x,y,z); m.castShadow = y < H; m.receiveShadow = true; scene.add(m);
+}
+solid(W/2-S/2, -.5, D/2-S/2, W, 1, D, floorMat);
+solid(W/2-S/2, H+.5, D/2-S/2, W, 1, D, ceilMat);
+MAP.forEach((row,j)=>[...row].forEach((ch,i)=>{
+  if(ch==='#') solid(i*S, H/2, j*S, S, H, S, wallMat);
+  if(ch==='c') solid(i*S, .35, j*S, 1.2, .7, 1.2, crateMat);
+  if(ch==='C') solid(i*S, .7, j*S, 1.6, 1.4, 1.6, crateMat);
+}));
+// centre deck with steps on two sides, a blue rail stripe, and two shipping containers
+const deck = tex('#7f8c99', 10, 3, 1), blue = tex('#3f78b5', 14, 2, 1), red = tex('#b8503f', 14, 2, 1);
+solid(12*S, .7, 9*S, 7, 1.4, 5, deck);
+for(const side of [-1,1]){
+  solid(12*S+side*4, .45, 9*S, 1, .9, 3, deck);
+  solid(12*S+side*5, .22, 9*S, 1, .44, 3, deck);
+}
+solid(12*S, 1.5, 9*S-2.4, 7, .2, .2, blue);
+solid(9.5*S, 1.1, 2.5*S, 5, 2.2, 2.2, blue);
+solid(14.5*S, 1.1, 18*S, 5, 2.2, 2.2, red);
+
+const std = (color, metalness=.6, roughness=.45) => new THREE.MeshStandardMaterial({color, metalness, roughness});
+const steel = std(0x69737c), pipe = std(0x8d5b3c), yellow = std(0xe0b22a,.2,.6), dark = std(0x24272b);
+function deco(geo, mat, x,y,z){
+  const m = new THREE.Mesh(geo, mat); m.position.set(x,y,z);
+  m.castShadow = y < H-.6; m.receiveShadow = true; scene.add(m); return m;
+}
+// ceiling beams and pipes
+for(let j=2;j<20;j+=3) deco(new THREE.BoxGeometry(W-S*2,.3,.35), steel, W/2-S/2, H-.15, j*S);
+for(const x of [8.2,15.8]) for(const off of [0,.35]){
+  deco(new THREE.CylinderGeometry(.11,.11,D-S*2,12), pipe, x*S+off, H-.5, D/2-S/2).rotation.x = Math.PI/2;
+}
+// dark skirting around every wall block, and hazard edges on the deck
+MAP.forEach((row,j)=>[...row].forEach((ch,i)=>{
+  if(ch==='#') deco(new THREE.BoxGeometry(S+.04,.25,S+.04), dark, i*S, .125, j*S);
+}));
+for(let k=0;k<14;k++) for(const z of [-2.5,2.5]) deco(new THREE.BoxGeometry(.5,.12,.04), k%2?yellow:dark, 12*S-3.25+k*.5, 1.32, 9*S+z);
+// barrels
+for(const [x,z] of [[9,2],[9.4,2],[15,11],[1.2,6],[22.8,18],[8,18],[16,8]]){
+  solid(x*S,.55,z*S,.8,1.1,.8, new THREE.MeshBasicMaterial({visible:false}));
+  deco(new THREE.CylinderGeometry(.42,.42,1.1,20), steel, x*S,.55,z*S);
+  for(const y of [.3,.8]) deco(new THREE.CylinderGeometry(.44,.44,.07,20), yellow, x*S,y,z*S);
+}
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8580, 1.7));
+const sun = new THREE.DirectionalLight(0xfff6ea, 1.8);
+sun.position.set(W/2+14, 30, D/2+9); sun.target.position.set(W/2, 0, D/2);
+sun.castShadow = true; sun.shadow.mapSize.set(2048,2048); sun.shadow.normalBias = .05;
+Object.assign(sun.shadow.camera, {left:-42, right:42, top:42, bottom:-42, far:90});
+scene.add(sun, sun.target);
+const bulb = new THREE.MeshBasicMaterial({color:0xffffff});
+for(let x=3;x<25;x+=4.5) for(let z=3;z<20;z+=3.5){
+  deco(new THREE.BoxGeometry(2.2,.12,.7), dark, x*S, H-.06, z*S).castShadow = false;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(2,.04,.5), bulb);
+  m.position.set(x*S, H-.14, z*S); scene.add(m);
+}
+
+// ---- the ape: rigged with shoulder, elbow and wrist joints (two-bone IK) ----
+const UP = new THREE.Vector3(0,1,0), L1 = .36, L2 = .38;
+function makeApe(showHead){
+  const mat = c => new THREE.MeshStandardMaterial({color:c, roughness:.85});
+  const body = mat(0x2f5f62), skin = mat(0x1d2326), vest = mat(0xe8701a), hat = mat(0xf2c21f);
+  const glow = new THREE.MeshBasicMaterial({color:0x63f0ff});
+  const group = new THREE.Group(); scene.add(group);
+  function part(parent, geo, mat, x=0,y=0,z=0, sx=1,sy=1,sz=1){
+    const m = new THREE.Mesh(geo, mat); m.position.set(x,y,z); m.scale.set(sx,sy,sz); parent.add(m); return m;
+  }
+  const ball = new THREE.SphereGeometry(1,16,12), tube = new THREE.CylinderGeometry(1,.8,1,10);
+  const torso = new THREE.Group(); group.add(torso);
+  const box = new THREE.BoxGeometry(1,1,1);
+  part(torso, ball, body, 0,-.4,.06, .25,.3,.18);
+  part(torso, ball, body, 0,-.62,.08, .17,.13,.13);
+  part(torso, box, vest, 0,-.37,-.09, .34,.34,.08);
+  part(torso, box, vest, 0,-.37,.22, .34,.34,.07);
+  for(const y of [-.3,-.46]) part(torso, box, glow, 0,y,-.133, .35,.025,.005);
+  part(torso, box, skin, 0,-.55,-.09, .36,.06,.1);
+  const head = new THREE.Group(); group.add(head); head.visible = showHead;
+  part(head, ball, body, 0,0,.02, .17,.16,.16);
+  part(head, box, skin, 0,.01,-.13, .24,.09,.06);
+  part(head, box, glow, 0,.015,-.163, .19,.022,.008);
+  part(head, box, skin, 0,-.08,-.13, .14,.08,.09);
+  part(head, ball, hat, 0,.11,.02, .19,.1,.18);
+  part(head, box, hat, 0,.09,-.14, .26,.025,.12);
+  const arms = [-1,1].map(side=>{
+    const upper = part(group, tube, body), fore = part(group, tube, body);
+    const elbow = part(group, ball, body, 0,0,0, .065,.065,.065);
+    const hand = new THREE.Group(); group.add(hand);
+    part(hand, ball, skin, 0,0,0, .09,.06,.1);
+    part(hand, tube, vest, 0,0,.1, .07,.07,.07).rotation.x = Math.PI/2;
+    for(let i=-1;i<=1;i++) part(hand, ball, skin, i*.048,-.005,-.095, .025,.025,.05);
+    part(hand, ball, skin, -side*.09,-.01,-.02, .025,.025,.05);
+    return {side, upper, fore, elbow, hand};
+  });
+  function bone(m, a, b, r){
+    const d = b.clone().sub(a), len = d.length();
+    m.position.copy(a).addScaledVector(d, .5);
+    m.quaternion.setFromUnitVectors(UP, d.normalize());
+    m.scale.set(r, len, r);
+  }
+  return function pose(headPos, yaw, targets, showHead){
+    head.visible = showHead;
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+    head.position.copy(headPos); head.quaternion.copy(q);
+    torso.position.copy(headPos); torso.quaternion.copy(q);
+    arms.forEach((a,i)=>{
+      const sh = new THREE.Vector3(a.side*.22, -.27, .05).applyQuaternion(q).add(headPos);
+      const t = targets[i], dir = t.clone().sub(sh), d = Math.max(dir.length(), .05);
+      dir.normalize();
+      const along = d>=L1+L2 ? d*L1/(L1+L2) : (L1*L1-L2*L2+d*d)/(2*d);
+      const out = d>=L1+L2 ? 0 : Math.sqrt(Math.max(0, L1*L1-along*along));
+      const pole = new THREE.Vector3(a.side, -.2, .6).applyQuaternion(q);
+      pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+      const el = sh.clone().addScaledVector(dir, along).addScaledVector(pole, out);
+      bone(a.upper, sh, el, .075); bone(a.fore, el, t, .065);
+      a.elbow.position.copy(el);
+      a.hand.position.copy(t); a.hand.quaternion.copy(q);
+    });
+  };
+}
+const me = makeApe(true);
+
+function poseApe(){
+  camera.getWorldPosition(head);
+  const f = camera.getWorldDirection(new THREE.Vector3());
+  me(head, Math.atan2(-f.x, -f.z), hands.map((h,i)=>(hands.find(o=>o.side===(i?1:-1)) || h).pos.clone()), false);
+}
+
+const R = .09;
+const hands = [0,1].map(n=>{
+  const grip = renderer.xr.getControllerGrip(n); rig.add(grip);
+  const h = {grip, side:n?1:-1, pos:new THREE.Vector3(), anchor:null, normal:new THREE.Vector3(), ready:false};
+  renderer.xr.getController(n).addEventListener('connected', e=>{ h.side = e.data.handedness==='left' ? -1 : 1; });
+  return h;
+});
+
+// pushes a sphere out of every solid; returns the surface direction if it touched
+function pushOut(p, r){
+  let hit = null;
+  for(const b of boxes){
+    const c = b.clampPoint(p, new THREE.Vector3());
+    const d = p.clone().sub(c), len = d.length();
+    if(len >= r) continue;
+    if(len > 1e-6){ d.divideScalar(len); p.copy(c).addScaledVector(d, r); }
+    else {
+      let best = Infinity, axis, side;
+      for(const a of ['x','y','z']) for(const [s,face] of [[-1,b.min[a]],[1,b.max[a]]]){
+        const dist = Math.abs(p[a]-face);
+        if(dist < best){ best = dist; axis = a; side = s; }
+      }
+      d.set(0,0,0); d[axis] = side;
+      p[axis] = (side<0 ? b.min[axis] : b.max[axis]) + side*r;
+    }
+    hit = d;
+  }
+  return hit;
+}
+
+const vel = new THREE.Vector3(), head = new THREE.Vector3();
+let placed = false, turned = false;
+
+function vrStep(dt, session){
+  rig.updateMatrixWorld(true);
+  camera.getWorldPosition(head);
+  if(!placed){
+    if(camera.position.y < .1) return;
+    rig.position.x += SPAWN.x - head.x; rig.position.z += SPAWN.z - head.z;
+    hands.forEach(h=>h.ready=false); placed = true; return;
+  }
+  // snap turn with the right stick
+  for(const src of session.inputSources){
+    if(src.handedness!=='right' || !src.gamepad) continue;
+    const x = src.gamepad.axes[2] || 0;
+    if(Math.abs(x) > .7 && !turned){
+      const a = -Math.sign(x)*Math.PI/6, up = new THREE.Vector3(0,1,0);
+      rig.position.sub(head).applyAxisAngle(up, a).add(head);
+      rig.rotation.y += a; vel.applyAxisAngle(up, a);
+      hands.forEach(h=>{h.anchor=null; h.ready=false;});
+      turned = true;
+    }
+    if(Math.abs(x) < .3) turned = false;
+  }
+  vel.y -= 9.8*dt;
+  rig.position.addScaledVector(vel, dt);
+  rig.updateMatrixWorld(true);
+  camera.getWorldPosition(head);
+
+  const move = new THREE.Vector3(); let touching = 0;
+  for(const h of hands){
+    const target = h.grip.getWorldPosition(new THREE.Vector3()).sub(head).multiplyScalar(1.2).add(head);
+    if(!h.ready){ h.pos.copy(head); h.ready = true; }
+    if(h.anchor){
+      const c = h.anchor.clone().sub(target);
+      if(c.dot(h.normal) < -.01 || c.length() > 1) h.anchor = null;
+    }
+    if(!h.anchor){
+      const p = h.pos.clone(), delta = target.clone().sub(p);
+      const n = Math.max(1, Math.ceil(delta.length()/(R*.8)));
+      delta.divideScalar(n);
+      for(let i=0;i<n;i++){
+        p.add(delta);
+        const hit = pushOut(p, R);
+        if(hit){ h.anchor = p.clone(); h.normal.copy(hit); break; }
+      }
+      h.pos.copy(p);
+    }
+    if(h.anchor){ h.pos.copy(h.anchor); move.add(h.anchor).sub(target); touching++; }
+  }
+  if(touching){
+    move.divideScalar(touching);
+    rig.position.add(move); head.add(move);
+    vel.copy(move).divideScalar(dt).clampLength(0, 6);
+  }
+  // keep the head and chest out of walls
+  for(const [drop,r] of [[0,.2],[.45,.22]]){
+    const p = head.clone(); p.y -= drop;
+    const before = p.clone();
+    const n = pushOut(p, r);
+    if(n){
+      const fix = p.sub(before);
+      rig.position.add(fix); head.add(fix);
+      const into = vel.dot(n);
+      if(into < 0) vel.addScaledVector(n, -into);
+      if(n.y > .7){ vel.x *= .85; vel.z *= .85; }
+    }
+  }
+}
+
+onresize = ()=>{ camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); };
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+  const dt = Math.min(clock.getDelta(), 1/40) || 1/72;
+  const session = renderer.xr.getSession();
+  if(!session) return;
+  vrStep(dt, session);
+  if(rig.position.y < -5){ rig.position.copy(SPAWN); vel.set(0,0,0); placed = false; }
+  rig.updateMatrixWorld(true);
+  poseApe();
+  renderer.render(scene, camera);
+});
+
+const btn = document.getElementById('vr');
+btn.onclick = async ()=>{
+  if(!navigator.xr){ btn.textContent = 'No VR in this browser'; return; }
+  try{
+    const session = await navigator.xr.requestSession('immersive-vr', {optionalFeatures:['local-floor']});
+    placed = false; rig.rotation.y = 0; rig.position.y = 0; vel.set(0,0,0);
+    camera.rotation.set(0,0,0); camera.position.set(0,0,0);
+    session.addEventListener('end', ()=>{ rig.position.copy(SPAWN); rig.rotation.y = 0; });
+    await renderer.xr.setSession(session);
+  }catch(e){ btn.textContent = 'Could not start VR'; }
+};
+</script>
+</body>
+</html>
